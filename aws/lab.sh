@@ -29,6 +29,14 @@ aw() {
   aws --region "$region" "$@"
 }
 
+aws_file_uri() {
+  local path=$1
+  if command -v cygpath >/dev/null 2>&1; then
+    path=$(cygpath -m "$path")
+  fi
+  printf 'file://%s\n' "$path"
+}
+
 load_cli_state() {
   local account
   account=$(aw sts get-caller-identity --query Account --output text)
@@ -74,8 +82,16 @@ apply_stack() {
 }
 
 parameter_arn() {
-  aw ssm describe-parameters --parameter-filters "Key=Name,Option=Equals,Values=$1" \
-    --query 'Parameters[0].ARN' --output text
+  local result
+  if result=$(MSYS_NO_PATHCONV=1 aw ssm get-parameter --name "$1" \
+    --query 'Parameter.ARN' --output text 2>&1); then
+    printf '%s\n' "$result"
+  elif [[ $result == *'(ParameterNotFound)'* ]]; then
+    printf 'None\n'
+  else
+    printf '%s\n' "$result" >&2
+    return 1
+  fi
 }
 
 image_digest() {
@@ -107,9 +123,9 @@ runtime_key_arn() {
     key_input=$(mktemp)
     trap 'rm -f "$key_input"' EXIT
     python3 "$root/app/read_key.py" "$env_file" |
-      python3 -c 'import json,sys; json.dump({"Name":sys.argv[1],"Value":sys.stdin.read(),"Type":"SecureString","Tags":[{"Key":"course","Value":"day16"}]}, sys.stdout)' \
+    MSYS_NO_PATHCONV=1 python3 -c 'import json,sys; json.dump({"Name":sys.argv[1],"Value":sys.stdin.read(),"Type":"SecureString","Tags":[{"Key":"course","Value":"day16"}]}, sys.stdout)' \
         "$parameter" > "$key_input" || return
-    aw ssm put-parameter --cli-input-json "file://$key_input" --output text >/dev/null || return
+    aw ssm put-parameter --cli-input-json "$(aws_file_uri "$key_input")" --output text >/dev/null || return
     arn=$(parameter_arn "$parameter") || return
   fi
 
@@ -236,14 +252,14 @@ case "$action" in
     trap 'rm -f "$key_input"' EXIT
     python3 "$root/app/read_key.py" "$env_file" > "$key_input"
     aw secretsmanager create-secret --name "day16/$name/llm-api-key/$provider" \
-      --secret-string "file://$key_input" --tags Key=course,Value=day16 --query ARN --output text
+      --secret-string "$(aws_file_uri "$key_input")" --tags Key=course,Value=day16 --query ARN --output text
     ;;
   endpoint) endpoint ;;
   verify)
     url=$(endpoint)
     DAY16_SERVICE_URL="$url" python3 "$root/app/smoke.py"
     ;;
-  logs) aw logs tail "/ecs/$name" --since 30m ;;
+  logs) MSYS_NO_PATHCONV=1 aw logs tail "/ecs/$name" --since 30m ;;
   destroy)
     load_cli_state
     state=$(stack_state)

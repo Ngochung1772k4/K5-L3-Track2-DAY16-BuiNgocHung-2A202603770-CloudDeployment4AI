@@ -30,7 +30,8 @@ try:
     version = request("/version")
     result = request("/chat", {"message": "Theo ghi chú Day 16, triển khai chatbot trên cloud gồm những bước nào?"})
 except (HTTPError, URLError, TimeoutError) as error:
-    sys.exit(f"API verification failed ({getattr(error, 'code', type(error).__name__)}).")
+    detail = f"HTTP {error.code}" if isinstance(error, HTTPError) else getattr(error, "reason", error)
+    sys.exit(f"API verification failed ({detail}).")
 
 release_fields = ("version", "provider", "model")
 if not result.get("reply") or not result.get("request_id"):
